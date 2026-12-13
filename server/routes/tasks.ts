@@ -1626,7 +1626,10 @@ export function register(router: Router) {
             // Check the resulting schedule. Clearing a gate sets patch.gate to undefined, unlike omitting the field.
             const cron = body.cron === undefined ? job.cron : body.cron;
             const gate = body.gate === undefined ? job.gate : patch.gate;
-            const tz = (body.cron !== undefined ? zoneOrNull(body.tz) : null) ?? jobZone(task, job);
+            // Undo sends null to clear a device-specific zone and fall back to the person's saved zone.
+            const tz = body.cron !== undefined
+              ? body.tz === null ? personZone(task.owner) : zoneOrNull(body.tz) ?? jobZone(task, job)
+              : jobZone(task, job);
             const c = checkCron(typeof cron === 'string' ? cron : '', gate, tz);
             if (!c.ok && c.why === 'often') return json(res, 400, { error: 'This cron runs more than once an hour: give the job a gate first.' });
             if (!c.ok) return json(res, 400, { error: c.why === 'one-date' ? 'This cron fires on one date only: a job repeats.' : 'Invalid cron. Use 5 fields: minute hour day-of-month month day-of-week.' });
@@ -1634,7 +1637,8 @@ export function register(router: Router) {
               if (jobs.some((j) => j.id !== job.id && normalizeCron(j.cron) === c.cron)) return json(res, 409, { error: `This task already has a job at ${c.cron}.` });
               patch.cron = c.cron;
               patch.nextRunAt = c.next;
-              if (tz) patch.tz = tz;
+              if (body.tz === null) patch.tz = undefined;
+              else if (tz) patch.tz = tz;
             }
           }
           updateTask(task.id, { workflow: { jobs: jobs.map((j) => (j.id === job.id ? { ...j, ...patch } : j)) } });

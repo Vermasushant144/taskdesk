@@ -119,6 +119,42 @@ test("a job keeps the app's zone; without one it follows the person's current zo
   assert.equal(new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', hour: 'numeric', hourCycle: 'h23' }).format(job.nextRunAt), '07');
 });
 
+test('undoing a schedule edit restores its original time zone', async (t) => {
+  t.mock.method(Date, 'now', () => at('2026-12-14T08:00:00Z'));
+  saveSettings({ timeZone: null });
+  const { id } = store.createTask({ prompt: 'Daily', cwd: dir, model: 'opus' });
+  addJob(id, { cron: '0 9 * * *', prompt: 'Daily', tz: LA });
+  const job = () => store.getTask(id)!.workflow!.jobs[0];
+  const post = async (body: Record<string, unknown>) => {
+    assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${id}/name-job`, { jobId: job().id, ...body })).status, 200);
+  };
+
+  await post({ cron: '0 10 * * *', tz: 'Europe/Berlin' });
+  assert.equal(job().tz, 'Europe/Berlin');
+  await post({ cron: '0 9 * * *', tz: LA });
+  assert.equal(job().tz, LA);
+  assert.equal(iso(job().nextRunAt), '2026-12-14T17:00:00.000Z');
+});
+
+test('undoing a schedule edit clears a temporary zone when the original job had none', async (t) => {
+  t.mock.method(Date, 'now', () => at('2026-12-14T08:00:00Z'));
+  saveSettings({ timeZone: LA });
+  const { id } = store.createTask({ prompt: 'Daily', cwd: dir, model: 'opus' });
+  addJob(id, { cron: '0 9 * * *', prompt: 'Daily' });
+  const original = store.getTask(id)!.workflow!.jobs[0];
+  store.updateTask(id, { workflow: { jobs: [{ ...original, tz: undefined }] } });
+  const job = () => store.getTask(id)!.workflow!.jobs[0];
+  const post = async (body: Record<string, unknown>) => {
+    assert.equal((await callApi(LOCAL_CTX, 'POST', `/api/tasks/${id}/name-job`, { jobId: job().id, ...body })).status, 200);
+  };
+
+  await post({ cron: '0 10 * * *', tz: 'Europe/Berlin' });
+  assert.equal(job().tz, 'Europe/Berlin');
+  await post({ cron: '0 9 * * *', tz: null });
+  assert.equal(job().tz, undefined);
+  assert.equal(iso(job().nextRunAt), '2026-12-14T17:00:00.000Z');
+});
+
 test('a paused job without its own zone follows a new zone too, and Resume runs at that time (#1871)', async (t) => {
   let now = at('2026-12-14T08:00:00Z');
   t.mock.method(Date, 'now', () => now);
